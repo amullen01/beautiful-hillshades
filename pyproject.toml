@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "beautiful-hillshades"
+version = "0.1.0"
+description = "Download a DEM for any vector ROI and render a beautiful multi-scale ambient hillshade."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "click>=8.1",
+    "geopandas>=0.12",
+    "numpy>=1.24",
+    "planetary-computer>=1.0",
+    "py3dep>=0.16",
+    "pystac-client>=0.7",
+    "rasterio>=1.3",
+    "rioxarray>=0.15",
+    "scipy>=1.10",
+    "shapely>=2.0",
+    # GDAL Python bindings are required (osgeo.gdal).
+    # Install via conda: conda install -c conda-forge gdal
+    # or via pip: pip install GDAL==$(gdal-config --version)
+]
+
+[project.scripts]
+hillshade = "beautiful_hillshades.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["beautiful_hillshades*"]
