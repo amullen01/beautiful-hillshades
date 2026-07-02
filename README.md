@@ -74,8 +74,12 @@ default) removes the intermediate DEM.
 | `-o / --output-dir` | `.` | Directory to write outputs |
 | `--buffer METRES` | `500` | Buffer added around ROI before DEM download (prevents edge artefacts) |
 | `--collection` | `3dep-seamless` | Planetary Computer STAC collection ID |
-| `--max-slope DEGREES` | `45` | Slope value mapped to fully black in the slope composite |
+| `--max-slope DEGREES` | `45` | Slope (°) at which inverted slope layers reach minimum brightness |
 | `--presmooth SIGMA` | `1.5` | Gaussian σ (pixels) applied to DEM before hillshade — increase to reduce LiDAR flight-line stripe artefacts |
+| `--slope-floor 0-1` | `0.15` | Minimum brightness on the steepest slopes (prevents pure-black cliffs) |
+| `--slope-gamma` | `0.90` | Inverted-slope curve exponent; lower = softer steep-slope darkening |
+| `--slope-blend-power` | `0.62` | Multi-scale slope blend (`0.33` = geometric mean, `1.0` = full multiply) |
+| `--edge-strength 0-1` | `0.78` | Ridge-detail edge layer strength (`0` = off, `1` = full) |
 | `--keep-dem` | off | Retain the intermediate DEM GeoTIFF |
 
 ### `hillshade download-dem` — DEM only
@@ -104,6 +108,10 @@ Generates a hillshade from a DEM you already have on disk.
 | `--roi PATH` | — | Vector file for exact-boundary clipping |
 | `--max-slope DEGREES` | `45` | Slope darkening threshold |
 | `--presmooth SIGMA` | `1.5` | Pre-smoothing strength |
+| `--slope-floor 0-1` | `0.15` | Minimum brightness on steepest slopes |
+| `--slope-gamma` | `0.90` | Inverted-slope curve exponent |
+| `--slope-blend-power` | `0.62` | Multi-scale slope blend exponent |
+| `--edge-strength 0-1` | `0.78` | Ridge-detail edge layer strength |
 
 ---
 
@@ -126,7 +134,42 @@ generate_hillshade(
     roi_path="region.geojson",
     max_slope_degrees=45.0,
     presmooth_sigma=1.5,
+    slope_floor=0.15,
+    slope_gamma=0.90,
+    slope_blend_power=0.62,
+    edge_strength=0.78,
 )
+```
+
+### Composite tuning parameters
+
+These control the final layer stack after GDAL hillshade/slope processing:
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `max_slope_degrees` | `45.0` | Slope angle (°) mapped to minimum brightness in the inverted slope ramp |
+| `slope_floor` | `0.15` | Brightness floor on the steepest pixels. Raise (e.g. `0.25`) if cliffs look oversaturated; lower (e.g. `0.05`) for more contrast |
+| `slope_gamma` | `0.90` | Shape of the inverted slope curve. Lower values soften steep-slope darkening |
+| `slope_blend_power` | `0.62` | How strongly the three multi-scale slope layers combine. `0.33` ≈ geometric mean (mildest), `1.0` = full multiply (strongest canyon darkening) |
+| `edge_strength` | `0.78` | Ridge-detail layer intensity. Increase for crisper ridgelines; decrease if cliffs look hot |
+
+**CLI example — more dramatic relief:**
+
+```bash
+hillshade shade dem.tif out.tif \
+  --slope-floor 0.08 \
+  --slope-blend-power 0.85 \
+  --edge-strength 0.90
+```
+
+**CLI example — softer, flatter terrain:**
+
+```bash
+hillshade shade dem.tif out.tif \
+  --slope-floor 0.25 \
+  --slope-gamma 0.75 \
+  --slope-blend-power 0.45 \
+  --edge-strength 0.60
 ```
 
 ---
@@ -178,9 +221,9 @@ ROI vector file
   │    → edge hillshade (hillshade of slope)      │
   │                                               │
   │  Soft-light blend: hs_20 → hs_10 → hs_orig   │
-  │  Multiply blend:   slope_0 × slope_10 × slope_20  │
+  │  Power-mean blend: slope_0 × slope_10 × slope_20  (tunable exponent) │
   │  Multiply:         hillshade × slope          │
-  │  Soft-light:       terrain × edge             │
+  │  Soft-light:       terrain × edge (tunable strength) │
   ─────────────────────────────────────────────────
        │
        ▼
@@ -199,6 +242,27 @@ ROI vector file
 The PC STAC API is occasionally unavailable. The tool automatically retries
 up to 3 times then falls back to py3dep. If you want to skip PC entirely,
 the `shade` subcommand works on any DEM you already have locally.
+
+**Steep slopes look oversaturated or crushed to black**
+
+Tune the composite parameters rather than `--presmooth`:
+
+```bash
+hillshade process region.shp \
+  --slope-floor 0.20 \
+  --slope-gamma 0.80 \
+  --slope-blend-power 0.50 \
+  --edge-strength 0.65
+```
+
+**Relief looks too flat / underemphasized**
+
+```bash
+hillshade process region.shp \
+  --slope-floor 0.08 \
+  --slope-blend-power 0.80 \
+  --edge-strength 0.90
+```
 
 **Diagonal stripe artefacts**
 

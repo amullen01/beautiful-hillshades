@@ -11,7 +11,15 @@ def soft_light_blend(target, blend):
     """
     return (1.0 - 2.0 * blend) * (target ** 2) + 2.0 * blend * target
 
-def generate_ambient_hillshade(input_dem_path, output_hillshade_path, max_slope_degrees=45.0):
+def generate_ambient_hillshade(
+    input_dem_path,
+    output_hillshade_path,
+    max_slope_degrees=45.0,
+    slope_floor=0.15,
+    slope_gamma=0.90,
+    slope_blend_power=0.62,
+    edge_strength=0.78,
+):
     """
     Replicates the John Nelson Ambient Illumination / Multi-scale Terrain workflow.
     """
@@ -82,8 +90,9 @@ def generate_ambient_hillshade(input_dem_path, output_hillshade_path, max_slope_
     def load_slope_inverted(path):
         with rasterio.open(path) as r:
             arr = r.read(1).astype(np.float32)
-            # Clip and scale slope so flat areas = 1.0 (white) and steep canyons = 0.0 (dark)
-            return 1.0 - np.clip(arr / max_slope_degrees, 0.0, 1.0)
+            t = np.clip(arr / max_slope_degrees, 0.0, 1.0)
+            inv = 1.0 - t
+            return slope_floor + (1.0 - slope_floor) * inv ** slope_gamma
 
     # Load normalized elements
     h_org = load_and_normalize(hs_orig)
@@ -101,13 +110,14 @@ def generate_ambient_hillshade(input_dem_path, output_hillshade_path, max_slope_
     hs_composite = soft_light_blend(hs_composite, h_b10)
     hs_composite = soft_light_blend(hs_composite, h_org)
     
-    # B. Blend the 3 Inverted Slopes using Multiply (darkens canyons natively)
-    slope_composite = s_org_inv * s_b10_inv * s_b20_inv
+    # B. Power-mean slope blend (between geometric mean and full multiply)
+    slope_composite = np.power(s_org_inv * s_b10_inv * s_b20_inv, slope_blend_power)
     
     # C. Smash Hillshades and Slopes together (Multiply)
     terrain_base = hs_composite * slope_composite
     
-    # D. Top Crust Layer: Add the inverted edge detection via Soft Light
+    # D. Top Crust Layer: ridge edge detail
+    edge_inv = 0.5 + edge_strength * (edge_inv - 0.5)
     final_composition = soft_light_blend(terrain_base, edge_inv)
     
     # Convert array back to crisp 8-bit digital numbers [0, 255]

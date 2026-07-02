@@ -30,6 +30,13 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter, median_filter
 from shapely.geometry import mapping
 
 
+# Default composite tuning (see README for guidance)
+DEFAULT_SLOPE_FLOOR = 0.15
+DEFAULT_SLOPE_GAMMA = 0.90
+DEFAULT_SLOPE_BLEND_POWER = 0.62
+DEFAULT_EDGE_STRENGTH = 0.78
+
+
 # ── Blend modes ─────────────────────────────────────────────────────────────
 
 def _soft_light(base: np.ndarray, blend: np.ndarray) -> np.ndarray:
@@ -71,6 +78,10 @@ def generate_hillshade(
     roi_path: Optional[str] = None,
     max_slope_degrees: float = 45.0,
     presmooth_sigma: float = 1.5,
+    slope_floor: float = DEFAULT_SLOPE_FLOOR,
+    slope_gamma: float = DEFAULT_SLOPE_GAMMA,
+    slope_blend_power: float = DEFAULT_SLOPE_BLEND_POWER,
+    edge_strength: float = DEFAULT_EDGE_STRENGTH,
 ) -> str:
     """
     Generate a multi-scale ambient hillshade from a DEM GeoTIFF.
@@ -86,13 +97,26 @@ def generate_hillshade(
         to the **exact** polygon boundary rather than the rectangular extent of
         the DEM.
     max_slope_degrees:
-        Slope value (degrees) that maps to fully black in the slope composite.
-        Steeper terrain looks darker; 45° is a sensible default.
+        Slope value (degrees) at which the inverted slope layer reaches its
+        minimum brightness. Steeper terrain looks darker; 45° is a sensible default.
     presmooth_sigma:
         Gaussian σ (in pixels) applied to the raw DEM before GDAL hillshade/slope
         processing. Eliminates fine diagonal LiDAR flight-line artifacts without
         softening real terrain features. Default 1.5 ≈ 15 m at 10 m resolution.
         Increase (e.g. 2.5) if stripes persist; decrease (0.5) for maximum sharpness.
+    slope_floor:
+        Minimum brightness (0–1) applied on the steepest slopes. Prevents cliffs
+        from clipping to pure black. Lower values increase contrast on steep terrain.
+    slope_gamma:
+        Exponent applied to the inverted slope ramp (0–1). Values below 1.0 soften
+        steep-slope darkening; 1.0 is linear.
+    slope_blend_power:
+        Exponent on the product of the three multi-scale slope layers. ``0.33``
+        is the geometric mean (mildest), ``1.0`` is full multiply (strongest canyon
+        darkening). Default ``0.62`` balances relief and cliff saturation.
+    edge_strength:
+        Strength of the ridge-detail edge layer (0–1). ``1.0`` applies the full
+        soft-light edge pass; ``0.0`` disables it. Default ``0.78``.
 
     Returns
     -------
@@ -190,8 +214,9 @@ def generate_hillshade(
         def _load_slope_inv(p: str) -> np.ndarray:
             with rasterio.open(p) as r:
                 arr = r.read(1).astype(np.float32)
-            # Flat = 1.0 (bright), steep = 0.0 (dark)
-            return 1.0 - np.clip(arr / max_slope_degrees, 0.0, 1.0)
+            t = np.clip(arr / max_slope_degrees, 0.0, 1.0)
+            inv = 1.0 - t
+            return slope_floor + (1.0 - slope_floor) * inv ** slope_gamma
 
         h0,  h10, h20 = _load_hs(hs_orig), _load_hs(hs_b10), _load_hs(hs_b20)
         s0, s10, s20  = (
@@ -203,16 +228,10 @@ def generate_hillshade(
 
         # ── Step 4: Composite ─────────────────────────────────────────────────
         print("  Compositing layers...")
-        # Soft-light blend of the three hillshades (coarse → fine)
         hs_composite = _soft_light(_soft_light(h20, h10), h0)
-
-        # Multiply the three inverted slopes — darkens concavities cumulatively
-        slope_composite = s0 * s10 * s20
-
-        # Multiply hillshade and slope composites together
+        slope_composite = np.power(s0 * s10 * s20, slope_blend_power)
         terrain = hs_composite * slope_composite
-
-        # Final soft-light pass with the ridge-detail edge layer
+        edge = 0.5 + edge_strength * (edge - 0.5)
         final = _soft_light(terrain, edge)
 
         output_arr = (np.clip(final, 0.0, 1.0) * 255).astype(np.uint8)

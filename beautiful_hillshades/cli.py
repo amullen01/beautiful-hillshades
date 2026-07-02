@@ -7,7 +7,88 @@ from pathlib import Path
 import click
 
 from .dem import download_dem
-from .hillshade import generate_hillshade
+from .hillshade import (
+    DEFAULT_EDGE_STRENGTH,
+    DEFAULT_SLOPE_BLEND_POWER,
+    DEFAULT_SLOPE_FLOOR,
+    DEFAULT_SLOPE_GAMMA,
+    generate_hillshade,
+)
+
+
+def _composite_options(f):
+    """Shared hillshade composite tuning options for process and shade."""
+    f = click.option(
+        "--max-slope",
+        default=45.0,
+        show_default=True,
+        metavar="DEGREES",
+        help="Slope (°) at which inverted slope layers reach minimum brightness.",
+    )(f)
+    f = click.option(
+        "--presmooth",
+        default=1.5,
+        show_default=True,
+        metavar="SIGMA",
+        help=(
+            "Gaussian σ (pixels) applied to the DEM before hillshade processing. "
+            "Removes fine diagonal LiDAR flight-line artifacts."
+        ),
+    )(f)
+    f = click.option(
+        "--slope-floor",
+        default=DEFAULT_SLOPE_FLOOR,
+        show_default=True,
+        metavar="0-1",
+        help="Minimum brightness on the steepest slopes (prevents pure-black cliffs).",
+    )(f)
+    f = click.option(
+        "--slope-gamma",
+        default=DEFAULT_SLOPE_GAMMA,
+        show_default=True,
+        help="Inverted-slope curve exponent; lower values soften steep-slope darkening.",
+    )(f)
+    f = click.option(
+        "--slope-blend-power",
+        default=DEFAULT_SLOPE_BLEND_POWER,
+        show_default=True,
+        help=(
+            "Multi-scale slope blend exponent (0.33 = geometric mean, "
+            "1.0 = full multiply)."
+        ),
+    )(f)
+    f = click.option(
+        "--edge-strength",
+        default=DEFAULT_EDGE_STRENGTH,
+        show_default=True,
+        metavar="0-1",
+        help="Ridge-detail edge layer strength (0 = off, 1 = full).",
+    )(f)
+    return f
+
+
+def _run_generate_hillshade(
+    dem: str,
+    output: str,
+    roi: str | None,
+    max_slope: float,
+    presmooth: float,
+    slope_floor: float,
+    slope_gamma: float,
+    slope_blend_power: float,
+    edge_strength: float,
+) -> None:
+    generate_hillshade(
+        dem,
+        output,
+        roi_path=roi,
+        max_slope_degrees=max_slope,
+        presmooth_sigma=presmooth,
+        slope_floor=slope_floor,
+        slope_gamma=slope_gamma,
+        slope_blend_power=slope_blend_power,
+        edge_strength=edge_strength,
+    )
 
 
 @click.group()
@@ -56,37 +137,24 @@ def main() -> None:
     help="Planetary Computer STAC collection ID.",
 )
 @click.option(
-    "--max-slope",
-    default=45.0,
-    show_default=True,
-    metavar="DEGREES",
-    help="Slope (°) mapped to fully black in the slope composite layer.",
-)
-@click.option(
-    "--presmooth",
-    default=1.5,
-    show_default=True,
-    metavar="SIGMA",
-    help=(
-        "Gaussian σ (pixels) applied to the DEM before hillshade processing. "
-        "Removes fine diagonal LiDAR flight-line artifacts. "
-        "Increase if stripes persist; decrease for maximum sharpness."
-    ),
-)
-@click.option(
     "--keep-dem",
     is_flag=True,
     default=False,
     help="Retain the intermediate DEM file after hillshade generation.",
 )
+@_composite_options
 def process(
     roi: str,
     output_dir: str,
     buffer: float,
     collection: str,
+    keep_dem: bool,
     max_slope: float,
     presmooth: float,
-    keep_dem: bool,
+    slope_floor: float,
+    slope_gamma: float,
+    slope_blend_power: float,
+    edge_strength: float,
 ) -> None:
     """Download a DEM and render a hillshade for the given ROI.
 
@@ -104,12 +172,16 @@ def process(
     download_dem(roi, str(dem_path), collection=collection, buffer_m=buffer)
 
     click.echo(f"\n[2/2] Generating hillshade…")
-    generate_hillshade(
+    _run_generate_hillshade(
         str(dem_path),
         str(hillshade_path),
-        roi_path=roi,
-        max_slope_degrees=max_slope,
-        presmooth_sigma=presmooth,
+        roi,
+        max_slope,
+        presmooth,
+        slope_floor,
+        slope_gamma,
+        slope_blend_power,
+        edge_strength,
     )
 
     if not keep_dem:
@@ -162,27 +234,32 @@ def download_dem_cmd(roi: str, output: str, buffer: float, collection: str) -> N
         "If omitted the output covers the full DEM extent."
     ),
 )
-@click.option(
-    "--max-slope",
-    default=45.0,
-    show_default=True,
-    metavar="DEGREES",
-    help="Slope (°) mapped to fully black in the slope composite layer.",
-)
-@click.option(
-    "--presmooth",
-    default=1.5,
-    show_default=True,
-    metavar="SIGMA",
-    help="Gaussian σ (pixels) applied to the DEM before hillshade processing.",
-)
-def shade_cmd(dem: str, output: str, roi: str | None, max_slope: float, presmooth: float) -> None:
+@_composite_options
+def shade_cmd(
+    dem: str,
+    output: str,
+    roi: str | None,
+    max_slope: float,
+    presmooth: float,
+    slope_floor: float,
+    slope_gamma: float,
+    slope_blend_power: float,
+    edge_strength: float,
+) -> None:
     """Generate a hillshade from an existing DEM file.
 
     Optionally clip the result to an exact ROI polygon with --roi.
     """
     click.echo("\nGenerating hillshade…")
-    generate_hillshade(
-        dem, output, roi_path=roi, max_slope_degrees=max_slope, presmooth_sigma=presmooth
+    _run_generate_hillshade(
+        dem,
+        output,
+        roi,
+        max_slope,
+        presmooth,
+        slope_floor,
+        slope_gamma,
+        slope_blend_power,
+        edge_strength,
     )
     click.echo("Done.\n")
